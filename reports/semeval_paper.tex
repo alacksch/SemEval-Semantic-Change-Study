@@ -1,0 +1,285 @@
+\documentclass[11pt]{article}
+\usepackage[hyperref]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{inconsolata}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{array}
+\usepackage{graphicx}
+
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash}p{#1}}
+
+\title{A Small Swedish Study of Sense Assignment, Semantic Change, and Definition Matching}
+\author{Haitham Mohamed \and Mohamed Ahmed \and Mohamed Khalid \and Youssef Essa}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We study contextual representations and parameter selection for sense assignment, semantic-change ranking, and definition-based usage classification on a Swedish sample of 1,983 usages of ten target words. We compare shared and metric-specific parameter selection and report word-level diagnostics. Our primary Task 1 result uses one shared setting per held-out fold: macro extended-BCubed F1 0.771 and Spearman correlation 0.490. A one-cluster baseline reaches F1 0.756, a paired difference of +0.015 (95\% word-bootstrap interval [-0.047, 0.093]). Metric-specific selection gives 0.822 F1 and 0.633 Spearman on the original grid; a later wider-grid sensitivity run gives shared Spearman 0.637 and separate Spearman 0.572. For Task 2, zero-shot Qwen3-32B reaches macro positive-class F1 0.570, versus 0.506 for XL-LEXEME and 0.472 for all-positive. Qwen exceeds all-positive on eight words; its gain is +0.099 (95\% interval [0.029, 0.188]), concentrated in a few words. The paired Qwen--XL difference is +0.064 (95\% interval [-0.021, 0.155]). These estimates describe ten Swedish words and do not establish broader generalization.
+\end{abstract}
+
+\section{Introduction}
+Word meanings and the frequency of their senses can change over time. A word can acquire a new sense, lose an older sense, or use existing senses at different rates. SemEval-2027 Task 3 studies these changes across multiple historical periods and separates three prediction problems: assigning senses to usages, ranking changes in sense distributions, and deciding whether a usage matches a supplied definition \citep{tahmasebi2027task3}.
+
+This paper is a personal empirical study of Swedish annotations released with SemEval-2027 Task 3. For Task 1, we encode target-word occurrences in context and cluster usages across periods. For Task 2, we compare usage-definition similarity with zero-shot Qwen3-32B and XL-LEXEME. We introduce no new clustering algorithm or encoder. We examine how estimates change when one parameter setting must serve both Task 1 metrics and how systems vary across words. For Task 1a, XL-LEXEME's shared-setting advantage over one cluster is uncertain; its Task 1b advantage over E5 is a point-estimate comparison because we did not calculate a paired interval.
+
+The main findings are:
+\begin{itemize}
+\item The primary shared-setting Task 1 estimate is 0.771 macro extended-BCubed F1 and 0.490 Spearman. Its F1 difference from one cluster per word is +0.015 (95\% interval [-0.047, 0.093]).
+\item Metric-specific settings on the original grid give higher point estimates, 0.822 F1 and 0.633 Spearman, but the wider-grid sensitivity run gives higher Spearman with shared selection than with separate selection (0.637 vs. 0.572).
+\item Qwen3-32B reaches Task 2 macro positive-class F1 0.570 and exceeds all-positive on eight words. Its gain is +0.099 (95\% interval [0.029, 0.188]); the paired Qwen--XL difference is +0.064 (95\% interval [-0.021, 0.155]).
+\end{itemize}
+
+\section{Background and Related Work}
+\subsection{Task definition}
+Task 1a assigns every usage of a target word to one or more induced senses. We calculate extended BCubed F1 per target word and take the unweighted mean. F1 ranges from 0 to 1, with larger values indicating better agreement with the reference assignments. Task 1b estimates the change in sense distribution between adjacent observed periods. We calculate Jensen--Shannon divergence (JSD) for each transition and compare predicted and reference rankings using Spearman correlation, which ranges from $-1$ to $1$. Task 2 is binary classification: does the usage express the supplied sense definition? We calculate positive-class F1 per word and take the unweighted mean. The task description defines these subtasks and the six-language benchmark \citep{tahmasebi2027task3}.
+
+\subsection{Dataset}
+The source resource was assembled for SemEval-2027 Task 3 \citep{tahmasebi2027task3}; this personal study uses only its existing Swedish development annotations. The set contains 1,983 usages of ten target words, with period labels from 1880--1883 to 2022--2023. Unequal word-period coverage yields 65 observed adjacent word-period transitions. Gold Task 1 annotations include 244 usages with two sense labels and 18 with three. Task 2 definitions and binary labels are available for the same words. No labeled data for other languages are used in this study.
+
+We also use a deterministic slice of a synthetic English resource for an auxiliary Task 1 check \citep{saponara2026synthetic}. It contains 7,045 valid usages of 25 lemmas after five out-of-range spans are excluded. The sentences are generated, not natural historical attestations. We treat this as a pipeline and sensitivity check, not as a second natural-language evaluation.
+
+\subsection{Prior approaches}
+SemEval-2020 Task 1 established a shared evaluation for unsupervised lexical semantic change detection in four languages \citep{schlechtweg2020semeval}. Later work compared contextualized representations across lexical semantic change subtasks and found that model rankings depend on the task and evaluation setup \citep{periti2024systematic}. XL-LEXEME highlights target tokens and is designed for cross-lingual lexical semantic change representations \citep{cassotti2023xllexeme}. Multilingual E5 is a general-purpose text embedding model \citep{wang2024e5}. Extended BCubed supports evaluation of overlapping cluster assignments \citep{amigo2009comparison}. Our Task 1 system clusters occurrences jointly across periods so each induced cluster has a shared identity over time.
+
+\section{System Description}
+\subsection{Preprocessing and representations}
+Each usage record provides a sentence and character offsets for the target occurrence. The pipeline checks that the target span is in range and marks the span for models that use target markers. XL-LEXEME encodes the marked context; we use attention-mask mean pooling. E5 is frozen and represents the contextual target subwords. The sparse baselines replace the target span with a marker and extract word or character TF--IDF features from the surrounding sentence. Task 1 representations do not use gold labels or Task 2 definitions.
+
+\subsection{Task 1 clustering}
+For each target word, we cluster usages from all observed periods with average-linkage agglomerative clustering over cosine distance. A distance threshold controls the number of clusters. The Task 1a selector chooses the threshold from the training words. The Task 1b selector also chooses a cosine-similarity margin: an occurrence receives a second label when its similarity to two cluster centroids is close enough. An occurrence with $k$ labels contributes $1/k$ to each label in the period distribution. We normalize counts within each period, calculate base-2 Jensen--Shannon divergence (JSD) between adjacent observed periods, and rank the transitions.
+
+\paragraph{Candidate grids.} The original threshold grid was:
+\begin{itemize}
+\item \textbf{Thresholds:} 0.05, 0.075, 0.10, 0.15, 0.20, 0.225, 0.25, 0.275, 0.30, 0.325, 0.35, 0.375, 0.40.
+\item \textbf{Margins:} 0, 0.04, 0.08, 0.12, 0.16.
+\end{itemize}
+The 1a selector chose threshold 0.375 and margin 0 in all ten folds. The 1b selector chose threshold 0.10 and margin 0.04 in eight folds, and margin 0.08 in two.
+
+The shared setting maximizes training-word macro BCubed F1 plus training-transition Spearman. This sum selects a configuration; it is not a task metric. The selected (threshold, margin) was (0.20, 0.12) for seven held-out words, (0.20, 0.04) for fru, (0.225, 0.12) for fröken, and (0.375, 0.12) for skär.
+
+We treat the original grid as primary because its grouped run preceded the wider-grid sensitivity run. This choice was not preregistered. The later sensitivity grid is not a strict superset and is not independent confirmation:
+\begin{itemize}
+\item \textbf{Thresholds:} 0, 0.025, 0.05, 0.075, 0.10, 0.125, 0.15, 0.20, 0.25, 0.275, 0.30, 0.35, 0.40, 0.50, 0.60, 0.70, 0.80.
+\item \textbf{Margins:} unchanged from the original grid.
+\end{itemize}
+
+\subsection{Task 2 classification}
+\label{sec:task2system}
+The XL-LEXEME similarity system encodes a marked usage and a text containing the target word and supplied definition. It predicts positive when their cosine similarity exceeds a threshold selected on the other nine words in the fold. The all-positive and all-negative systems are simple references. Other evaluated alternatives include E5 similarity, multilingual NLI, a pairwise classifier, cluster-to-definition matching, EmbeddingGemma, prompt/input variants, percentile calibration, and score blending.
+
+The zero-shot system uses model ID \texttt{Qwen/Qwen3-32B}, revision\footnote{\texttt{9216db5781bf21249d130ec9da846c4624c16137}}, BF16 inference, greedy decoding, and the chat template with thinking disabled (\texttt{enable\_thinking=False}). Inference ran on an NVIDIA H100. The exact user prompt is reproduced in the appendix.
+
+\section{Experimental Setup}
+\paragraph{Validation.} The primary validation procedure is ten-fold leave-one-target-word-out (LOO). Each fold holds out all usages of one word; parameters are selected using the other nine words. This makes the target word, rather than an individual sentence, the validation unit. Task 1 track-specific estimates select separate configurations for the two metrics; shared estimates select one configuration for both. The zero-shot Qwen prompt is fixed and does not use fitted task parameters.
+
+\paragraph{Metrics and uncertainty.} We report macro extended-BCubed F1 for Task 1a, Spearman correlation over 65 observed transitions for Task 1b, and macro positive-class F1 for Task 2. F1 values use a 0--1 scale. Intervals are target-word bootstrap percentile intervals: Task 1 uses 1,000 resamples; Task 2 uses 10,000 for XL-LEXEME and 100,000 for Qwen. Paired comparisons resample the same words for both systems. More bootstrap draws do not add independent words: every interval still rests on ten target words.
+
+\paragraph{Baselines and implementation.} Task 1 references include one cluster per word, word and character TF--IDF, E5, and XL-LEXEME. Task 2 references include all-positive, all-negative, and XL-LEXEME cosine similarity, alongside the model and calibration alternatives listed above. Sparse baselines run on CPU; transformer inference used GPU resources. Saved experiment outputs and configurations accompany the project files; there is no public code repository URL.
+
+\section{Results}
+\subsection{Task 1: sense assignment and temporal dynamics}
+Table~\ref{tab:task1} puts the shared-setting estimate first because it describes one operating point serving both Task 1 metrics. All model rows use target-word-grouped LOO; the track-specific XL-LEXEME row uses different settings for the two metrics and is a selection diagnostic, not a single-system result.
+
+\begin{table}[t]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}P{0.45\linewidth}@{\hspace{4pt}}P{0.22\linewidth}@{\hspace{4pt}}P{0.22\linewidth}@{}}
+\toprule
+System and validation & Task 1a F1 & Task 1b Spearman\\
+\midrule
+One cluster per word (LOO reference) & 0.756 & undefined\\
+Word TF--IDF, grouped LOO shared & 0.676 & 0.218\\
+Character TF--IDF, grouped LOO shared & 0.751 & 0.125\\
+E5, shared LOO & 0.720 & 0.222\\
+XL-LEXEME, shared LOO (primary) & 0.771 & 0.490\\
+XL-LEXEME, separate LOO settings & 0.822 & 0.633\\
+\bottomrule
+\end{tabular}
+\caption{Task 1 estimates. F1 is macro extended-BCubed F1 on a 0--1 scale; Spearman ranges from $-1$ to $1$. The shared row is the primary operating point. Separate settings select parameters independently for each metric. One-cluster Spearman is undefined because its predicted rankings are constant.}
+\label{tab:task1}
+\end{table}
+
+For Task 1a, the primary shared-setting estimate is 0.771 (95\% word-bootstrap interval [0.707, 0.835]). Its absolute F1 difference from the one-cluster reference is +0.015 [-0.047, +0.093], which is compatible with no improvement. Metric-specific selection on the original grid gives 0.822 [0.745, 0.892], with an absolute difference from one cluster of +0.066 [0.016, 0.130]. This higher value is conditional on a separate selection procedure and should not replace the shared-setting result.
+
+For Task 1b, the original-grid estimates are 0.633 [0.450, 0.798] with metric-specific selection and 0.490 [0.162, 0.683] with shared selection. The wider-grid sensitivity run reverses this ordering: shared Spearman is 0.637 [0.458, 0.757], while separate-setting Spearman is 0.572 [0.340, 0.794]. These are overlapping analyses of the same ten words, not replications. The reversal means the apparent advantage of separate selection is not stable to the candidate grid. The full-development E5 soft-assignment comparison is resubstitution and is not used as evidence of a held-out gain.
+
+The per-word F1 values show how the shared result relates to the simple baseline. Shared XL-LEXEME exceeds one cluster on four words (exportera, motiv, skär, and suga) and falls below it on six. The largest decrease is for herre (0.815 to 0.670); the largest increase is for suga (0.320 to 0.622). Thus the small macro gain combines meaningful word-to-word variation rather than a uniform improvement.
+
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Target word & One cluster & XL shared setting & XL metric-specific setting\\
+\midrule
+dumpa & 0.849 & 0.792 & 0.890\\
+exportera & 0.946 & 0.968 & 0.981\\
+fru & 0.896 & 0.853 & 0.887\\
+fröken & 0.819 & 0.798 & 0.822\\
+förort & 0.804 & 0.774 & 0.804\\
+herre & 0.815 & 0.670 & 0.857\\
+kvinna & 0.787 & 0.776 & 0.787\\
+motiv & 0.782 & 0.834 & 0.963\\
+skär & 0.545 & 0.627 & 0.606\\
+suga & 0.320 & 0.622 & 0.622\\
+\bottomrule
+\end{tabular}
+\caption{Per-word Task 1a extended-BCubed F1 on the ten Swedish words. The one-cluster and shared-setting columns are the relevant comparison for a single operating point. Metric-specific settings are shown as a selection diagnostic.}
+\label{tab:task1-perword}
+\end{table*}
+
+\subsection{Task 2: definition-conditioned classification}
+Table~\ref{tab:task2} summarizes Task 2. Each score is the unweighted mean of positive-class F1 over words. The contrast column names its comparison explicitly because the systems do not all use the same fitting procedure.
+
+\begin{table*}[t]
+\centering\small
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}P{0.27\textwidth}@{\hspace{4pt}}P{0.25\textwidth}@{\hspace{4pt}}P{0.12\textwidth}@{\hspace{4pt}}P{0.28\textwidth}@{}}
+\toprule
+System & Validation & Macro F1 & Paired contrast (95\% interval)\\
+\midrule
+All-positive & Ten-word LOO & 0.472 & Reference\\
+XL-LEXEME cosine & Ten-word LOO & 0.506 & vs. all-positive: +0.034 [-0.084, +0.150]\\
+Qwen3-32B zero-shot & Fixed prompt; same ten words & 0.570 & vs. all-positive: +0.099 [+0.029, +0.188]; vs. XL: +0.064 [-0.021, +0.155]\\
+\bottomrule
+\end{tabular}
+\caption{Task 2 macro positive-class F1 (0--1 scale). Paired intervals resample the same ten target words.}
+\label{tab:task2}
+\end{table*}
+
+Zero-shot Qwen3-32B has the largest point estimate, 0.570. It exceeds all-positive on eight of ten words and is never more than 0.012 below it. The net gain of +0.099 is concentrated: motiv, herre, and förort account for 43\%, 22\%, and 17\% of the sum of word-level differences, respectively; without motiv, the mean gain is +0.062. A descriptive t-interval over the ten word-level differences is [-0.0003, 0.1978]. The Qwen--XL gap is +0.064; without dumpa it is +0.030, with dumpa accounting for 58\% of the summed gap.
+
+\begin{table*}[t]
+\centering\small
+\begin{tabular}{@{}lrrrrrr@{}}
+\toprule
+Word & Gold + rate & All+ F1 & XL F1 & XL $\Delta$ & Qwen F1 & Qwen $\Delta$\\
+\midrule
+dumpa & 0.310 & 0.474 & 0.131 & -0.343 & 0.503 & +0.030\\
+exportera & 0.946 & 0.972 & 0.976 & +0.003 & 0.961 & -0.012\\
+fru & 0.894 & 0.944 & 0.938 & -0.006 & 0.944 & 0.000\\
+fröken & 0.057 & 0.109 & 0.191 & +0.083 & 0.141 & +0.032\\
+förort & 0.493 & 0.661 & 0.655 & -0.006 & 0.824 & +0.164\\
+herre & 0.071 & 0.132 & 0.237 & +0.105 & 0.354 & +0.222\\
+kvinna & 0.228 & 0.371 & 0.371 & 0.000 & 0.400 & +0.029\\
+motiv & 0.182 & 0.308 & 0.685 & +0.376 & 0.738 & +0.429\\
+skär & 0.276 & 0.432 & 0.300 & -0.132 & 0.444 & +0.012\\
+suga & 0.186 & 0.314 & 0.578 & +0.265 & 0.395 & +0.081\\
+\bottomrule
+\end{tabular}
+\caption{Per-word Task 2 results. The all-positive F1 is $2p/(1+p)$ for gold positive rate $p$; $\Delta$ is model F1 minus all-positive F1, computed from unrounded values.}
+\label{tab:task2-perword}
+\end{table*}
+
+Figure~\ref{fig:task2-word-deltas} plots the same per-word differences from the all-positive baseline.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.82\textwidth]{task2_word_deltas.pdf}
+\caption{Per-word Task 2 positive-class F1 difference from the all-positive baseline. Positive bars indicate an improvement over that word's prevalence-only reference.}
+\label{fig:task2-word-deltas}
+\end{figure*}
+
+The other Task 2 alternatives did not exceed the zero-shot Qwen point estimate: E5 similarity scored 0.472, multilingual NLI 0.454, a target-marked NLI hypothesis 0.469, the nested XL pair classifier 0.466, cluster-to-definition matching 0.362, and EmbeddingGemma 0.450. Percentile calibration scored 0.473; an XL/EmbeddingGemma blend scored 0.509, with a paired interval spanning zero. These are comparisons on the same small sample and do not establish stable rankings among systems.
+
+Relative to all-positive, XL-LEXEME is above baseline on motiv (+0.376), suga (+0.265), herre (+0.105), and fröken (+0.083); within $\pm0.006$ on exportera, fru, förort, and kvinna; and below baseline on dumpa (-0.343) and skär (-0.132). Its adjusted range remains wide, from -0.343 to +0.376.
+
+\subsection{Task 1 sensitivity and auxiliary experiments}
+The Task 1 experiment family gives a consistent reason for caution. E5's full-development sweep selected distance threshold 0.275 and margin 0.08 from 36 combinations. Its overlapping-label version scored 0.7502 BCubed F1 and 0.3693 Spearman; its single-label version scored 0.7500 and 0.2354. On the same ten words, these are tuned resubstitution results. E5 target-word LOO scores are lower: 0.740 F1 and 0.229 Spearman with separate settings, and 0.720 F1 and 0.222 Spearman with one shared setting. A separate E5 clusterer comparison gives 0.740/0.247 for separate settings and 0.720/0.266 for shared selection.
+
+The grouped LOO TF--IDF results are 0.676 F1 / 0.218 Spearman for word features and 0.751 / 0.125 for character features. All folds selected 0.99 for word features and 0.975 for character features; the shared grid tops out at 0.99, so only the word-feature setting was at the boundary. TF--IDF candidates were thresholds 0.10--0.80 in steps of 0.10, then 0.85, 0.90, 0.925, 0.95, 0.975, and 0.99, with margin fixed at 0. This grid differs from the XL-LEXEME grid, so the TF--IDF rows in Table~\ref{tab:task1} are not grid-matched to XL-LEXEME. The selected thresholds match the earlier resubstitution settings, explaining the identical scores. The full-data partitions contained 55 word-feature clusters and 17 character-feature clusters across ten target words; neither was the one-cluster-per-word baseline. Earlier K-means results are resubstitution estimates.
+
+The wider XL-LEXEME threshold-grid sensitivity run gives 0.781 F1 and 0.572 Spearman with separate settings, and 0.759 and 0.637 with one shared setting. It dropped 0.225, 0.325, and 0.375 from the original grid; 0.375 was selected for Task 1a in every original-grid fold. Thus the F1 change from 0.822 to 0.781 is confounded with removing the selected threshold and cannot be attributed to grid breadth alone. A linkage comparison does not improve the original Task 1a estimate; its best reported F1 is 0.781. Adding a centroid-shift feature changes Task 1b Spearman from 0.63316 to 0.63357, a negligible difference.
+
+On the synthetic English slice, the one-cluster baseline scores 0.568 F1; word TF--IDF scores 0.568, character TF--IDF 0.569, and E5 variants 0.569. Only three of 7,045 usages receive multiple E5 labels. The small Spearman difference between E5 variants therefore arises from three multi-labeled usages and is not meaningful. This generated slice is retained only as a pipeline check.
+
+\paragraph{External result.} No official leaderboard result is available for this personal study; the scores reported here are local Swedish-sample estimates.
+
+\section{Analysis and Discussion}
+The main Task 1 observation is that scores depend on the candidate grid and selection rule. On the original grid, separate metric-specific selection gives higher point estimates than shared selection. On the wider grid, shared Spearman (0.637) exceeds separate Spearman (0.572). The shared Task 1a gain over one cluster is entirely due to suga: its per-word difference is +0.302, twice the total +0.151 summed across all ten words. Excluding suga, shared XL is 0.017 below one cluster on average.
+
+The predicted partitions also vary in structure. Under the shared fold-selected setting, exportera has three clusters, a largest-cluster share of 95.3\%, and a multi-assignment rate of 1.3\%; its F1 is 0.968, only 0.021 above one cluster. Suga has 20 clusters and a 43.4\% multi-assignment rate, with F1 0.622 versus 0.320 for one cluster. Herre has 16 clusters and a 46.3\% multi-assignment rate, while its F1 falls from 0.815 for one cluster to 0.670. These are structural diagnostics, not evidence that cluster IDs correspond to coherent named senses. The labels are arbitrary, and this analysis does not include a manual semantic audit of cluster members.
+
+Across the ten words, Qwen per-word F1 shares 79\% of its variance with all-positive F1; the corresponding figure for XL-LEXEME is 62\%. Table~\ref{tab:task2-perword} gives the raw values and prevalence-adjusted differences. These associations are descriptive and do not identify linguistic causes.
+
+The evidence has strict limits. The labeled sample contains ten Swedish words, and candidate settings and input variants were explored on this same sample. Word-held-out folds reduce leakage between usages of a target word but do not create an independent test set. We did not evaluate other languages; the synthetic English slice is generated and is not a substitute. The local metric implementations have not been checked against the task organizer's scorer. All reported scores are local estimates on the available Swedish annotations.
+
+\section{Conclusion and Future Work}
+On this ten-word Swedish sample, a shared XL-LEXEME setting gives Task 1 estimates of 0.771 BCubed F1 and 0.490 Spearman, with an uncertain Task 1a gain over one cluster that is driven entirely by suga. Metric-specific estimates are sensitive to the candidate grid. Zero-shot Qwen3-32B has the highest Task 2 point estimate and exceeds all-positive on eight words, though its paired advantage over XL-LEXEME remains uncertain. The study is descriptive and does not establish broad generalization.
+
+\section*{Ethics, Limitations, and AI-Tool Use}
+This study reuses task-provided annotations and a cited synthetic dataset; it adds no new human-subject data. Historical language data can contain outdated or harmful terminology, so model predictions should not be treated as authoritative linguistic judgments. The evaluation is limited to ten Swedish target words, with a synthetic English auxiliary sample. AI tools, including a large language model, assisted with drafting, editing, and research/code support. The authors are responsible for checking the analyses, sources, and final text.
+
+\appendix
+\section{Completed Experiment Summary}
+The tables summarize completed predictive experiments in the project files. Most Swedish runs reuse the same ten target words and are related analyses, not independent replications. F1 scores range from 0 to 1; Spearman values range from $-1$ to $1$. Full-development rows are resubstitution results. LOO means one target word is held out in each fold. The zero-shot Qwen system uses a fixed prompt without task-specific fitting.
+
+\begin{table*}[t]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}P{0.23\textwidth}P{0.28\textwidth}P{0.20\textwidth}P{0.22\textwidth}@{}}
+\toprule
+Experiment & Result & Validation/data & Main interpretation\\
+\midrule
+E5 threshold/margin sweep & 0.750 F1 / 0.369 Spearman with overlap; 0.750 / 0.235 single-label & Full Swedish development & Resubstitution; 36 combinations were explored.\\
+TF--IDF and clusterer ablations & Word TF--IDF grouped LOO 0.676/0.218; character TF--IDF grouped LOO 0.751/0.125; K-means 0.590/0.220 & Mixed & K-means row is historical resubstitution only.\\
+Synthetic English TF--IDF & 0.569 F1 / 0.107 Spearman & 25 generated lemmas, 7,045 usages & Auxiliary generated-data check.\\
+Synthetic English E5 & Overlap 0.569/0.150; single-label 0.569/0.078 & Same synthetic slice & Spearman difference arises from three multi-labeled usages; not meaningful.\\
+E5 grouped LOO & Separate settings 0.740/0.229; shared setting 0.720/0.222 & Ten Swedish words & Word-held-out estimates.\\
+E5 clusterer/configuration comparison & Separate 0.740/0.247; shared 0.720/0.266 & Ten Swedish words & Alternative candidate grid on same words.\\
+XL-LEXEME grouped LOO & Shared setting 0.771/0.490; separate settings 0.822/0.633 & Ten Swedish words & Shared setting is primary; separate values are metric-specific diagnostics.\\
+XL-LEXEME wider threshold grid & Shared 0.759/0.637; separate 0.781/0.572 & Ten Swedish words & Sensitivity analysis reverses the Spearman ordering.\\
+Linkage comparison for 1a & Best reported macro F1 0.781; paired difference from one-cluster +0.025 & Grouped folds & No improvement over primary selection.\\
+Centroid-shift feature for 1b & Spearman 0.63357 vs 0.63316 without feature & Same Task 1 folds & Negligible difference.\\
+\bottomrule
+\end{tabular}
+\caption{Completed Task 1 experiment summary. Score pairs report macro extended-BCubed F1 / Spearman.}\label{tab:task1appendix}
+\end{table*}
+
+\begin{table*}[t]
+\centering\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}P{0.25\textwidth}P{0.18\textwidth}P{0.28\textwidth}P{0.22\textwidth}@{}}
+\toprule
+Experiment & Macro positive F1 & Validation & Main interpretation\\
+\midrule
+All-positive / all-negative & 0.472 / 0.000 & Ten-word LOO & Reference systems.\\
+E5 usage-definition cosine & 0.472 & Ten-word LOO & Matches all-positive.\\
+XL-LEXEME usage-definition cosine & 0.506 & Ten-word LOO & Difference vs all-positive +0.034 [-0.084, +0.150].\\
+XL-LEXEME input variants & Marked 0.506; prefix 0.470; sentence 0.471; definition-only 0.469; unmarked 0.470 & Ten-word LOO & Marked input has the highest tested mean.\\
+XL-LEXEME error audit & No aggregate score & Ten Swedish words & Per-word F1 ranges from 0.131 to 0.976.\\
+Multilingual NLI & 0.454 & Ten-word LOO & Below all-positive.\\
+NLI hypothesis variant & 0.469 & Ten-word LOO & No gain over all-positive.\\
+Pairwise XL classifier & 0.466 & Nested word-held-out folds & No gain over all-positive.\\
+Cluster-to-definition matching & 0.362 & Word-held-out comparison & Below direct XL similarity.\\
+EmbeddingGemma & 0.450 & Word-held-out comparison & Below all-positive.\\
+Within-word percentile calibration & 0.473 & Word-held-out comparison & Below raw XL similarity.\\
+XL/EmbeddingGemma blend & Fixed blend 0.509; fold-selected 0.496 & Ten Swedish words & Fixed blend difference vs XL +0.003 [-0.033, +0.035]; weight is post-hoc.\\
+Nested threshold/fallback & LOO 0.468; leave-two-word-out raw XL 0.501, nested 0.467 & Same ten words & Fallback does not improve the mean.\\
+Qwen3-32B zero-shot & 0.570 & Fixed prompt, ten words & Difference vs all-positive +0.099 [ +0.029, +0.188]; vs XL +0.064 [-0.021, +0.155].\\
+\bottomrule
+\end{tabular}
+\caption{Completed Task 2 model, prompt, calibration, and error-analysis experiments. Unless specified, F1 is macro positive-class F1 on the 0--1 scale.}\label{tab:task2appendix}
+\end{table*}
+
+The exact zero-shot user prompt was:
+\begin{quote}\small\raggedright
+You are annotating Swedish word usages for a lexical semantics study. Decide whether the marked occurrence of the target word expresses the sense described by the definition. Use the sentence context; allow inflectional forms and contextually equivalent wording. Do not infer the answer from the target word alone. Reply with exactly YES or NO.\par\medskip
+Target word: \texttt{\{word\}}\par
+Sense definition: \texttt{\{definition\}}\par
+Usage: \texttt{\{marked\_sentence\}}\par\medskip
+Does this usage express the defined sense?
+\end{quote}
+The chat template has thinking disabled; decoding is deterministic with a 12-token generation cap. The model ID and immutable revision are given in Section~\ref{sec:task2system}.
+
+\clearpage
+\setlength{\bibsep}{0pt}
+\bibliographystyle{acl_natbib}
+\bibliography{references}
+\end{document}
+

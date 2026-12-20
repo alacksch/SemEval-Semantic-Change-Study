@@ -1,0 +1,12 @@
+{
+  "language": "SV",
+  "encoder": "tfidf",
+  "features": "word",
+  "clusterer": "agglomerative",
+  "distance_threshold": 0.99,
+  "multi_margin": 0.0,
+  "random_seed": 17,
+  "temporal_period_field": "period_label",
+  "distribution_assignment": "fractional",
+  "jsd_log_base": 2
+}
