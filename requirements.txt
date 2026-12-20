@@ -5,6 +5,3 @@ pytest>=8
 # Optional multilingual contextual encoder:
 # torch>=2.2
 # transformers>=4.40
-# Optional technical report generation:
-# reportlab>=4
-# pypdf>=4
